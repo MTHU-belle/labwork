@@ -1,0 +1,158 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T5]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{hyperref}
+
+\lstset{language=Python, basicstyle=\ttfamily\small, keywordstyle=\color{blue!70!black}\bfseries,
+  commentstyle=\color{green!45!black}, stringstyle=\color{red!60!black}, frame=single,
+  breaklines=true, columns=fullflexible, showstringspaces=false}
+
+\title{Practical Work 3: MPI File Transfer}
+\author{Tạ Minh Thu (2410884) \and Phan Minh Trang (23BA14290)}
+\date{Distributed Systems --- \today}
+
+\begin{document}
+\maketitle
+
+\section{Why we chose our MPI implementation}
+We use \textbf{mpi4py} on top of an MPI library: Intel MPI (\texttt{pip install mpi4py impi-rt})
+or Microsoft MPI on Windows, and Open MPI on Linux.
+\begin{itemize}
+  \item We already wrote PW1 and PW2 in Python, so we can reuse the same file and
+        hash code.
+  \item mpi4py can send \textbf{Python objects} such as \texttt{bytes} and \texttt{None}
+        with \texttt{scatter}/\texttt{gather} (pickle-based), so no base64 is needed.
+  \item Our program does not depend on which MPI library is used. The \texttt{impi-rt}
+        wheel installs with \texttt{pip} and needs no administrator rights, which makes
+        it easy to set up on any laptop.
+\end{itemize}
+
+\section{MPI service design}
+Every process runs the \textbf{same program}, and the rank decides what each one does.
+With $n$ bytes and $w = \text{size}-1$ workers, each block has $\lceil n/w\rceil$ bytes.
+Rank 0 builds a list with exactly \texttt{size} items, and its own item is \texttt{None}.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[font=\small, >={Stealth[length=2mm]},
+  r/.style={draw, rounded corners, minimum width=2.4cm, minimum height=0.8cm, align=center}]
+  \node[r, fill=orange!15, minimum width=11.5cm] (top) at (4.5,2.2)
+    {rank 0: read file, split into $w$ blocks, list \texttt{[None, B1, B2, B3]}};
+  \node[r, fill=gray!15]  (r0) at (0,0)   {rank 0\\\scriptsize\texttt{None}};
+  \node[r, fill=blue!12]  (r1) at (3,0)   {rank 1\\\scriptsize save \texttt{block\_1}};
+  \node[r, fill=blue!12]  (r2) at (6,0)   {rank 2\\\scriptsize save \texttt{block\_2}};
+  \node[r, fill=blue!12]  (r3) at (9,0)   {rank 3\\\scriptsize save \texttt{block\_3}};
+  \foreach \i in {r0,r1,r2,r3} \draw[->] (top.south -| \i) -- (\i.north);
+  \node[font=\scriptsize\itshape, fill=white] at (10.8,1.2) {scatter};
+  \node[r, fill=green!12, minimum width=11.5cm] (bot) at (4.5,-2.2)
+    {rank 0: \texttt{[None, B1, B2, B3]} $\rightarrow$ skip None, join, save, compare SHA-256};
+  \foreach \i in {r0,r1,r2,r3} \draw[->] (\i.south) -- (bot.north -| \i);
+  \node[font=\scriptsize\itshape, fill=white] at (10.8,-1.2) {gather};
+\end{tikzpicture}
+\caption{Who sends what to whom, with 4 processes. Scatter sends item $i$ to rank $i$.
+Gather returns the items in rank order, even if rank 3 finishes first.}
+\end{figure}
+
+\paragraph{Rounding.} With 10 bytes and 3 workers, $\lceil 10/3\rceil = 4$ gives blocks
+of 4, 4 and 2 bytes. If we rounded down, we would get 3, 3 and 3: the last byte would be
+lost, and the hashes would differ. If the file is smaller than the number of workers,
+the last ranks receive an \textbf{empty} block. For example, 2 bytes with 3 workers give
+1, 1 and 0 bytes.
+
+\section{System organization}
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[font=\small, >={Stealth[length=2mm]},
+  m/.style={draw, rounded corners, minimum width=3.4cm, minimum height=2.4cm, fill=gray!8}]
+  \node[m] (a) at (0,0) {};
+  \node[font=\bfseries] at (0,0.85) {Laptop A};
+  \node[draw, fill=orange!15, font=\scriptsize] at (0,0.25) {rank 0, 1};
+  \node[font=\scriptsize, align=center] at (0,-0.55) {original file\\\texttt{rebuilt/}, \texttt{blocks/}};
+  \node[m] (b) at (5,0) {};
+  \node[font=\bfseries] at (5,0.85) {Laptop B};
+  \node[draw, fill=blue!12, font=\scriptsize] at (5,0.25) {rank 2, 3};
+  \node[font=\scriptsize] at (5,-0.55) {\texttt{blocks/}};
+  \draw[<->, thick] (a) -- node[above, font=\scriptsize]{MPI messages} (b);
+  \node[draw, dashed, align=left, font=\scriptsize] at (10.3,0)
+    {\texttt{mpiexec -n 4 -hosts A,B}\\\texttt{\ \ python -m mpi4py}\\\texttt{\ \ mpi\_transfer.py file}};
+\end{tikzpicture}
+\caption{One program, \texttt{mpi\_transfer.py}, started 4 times by \texttt{mpiexec}. For tests we run
+all ranks on one laptop. Each rank writes \texttt{blocks/block\_<rank>\_<name>} and rank 0 writes
+\texttt{rebuilt/<name>}.}
+\end{figure}
+
+Each process needs \textbf{a different file name} for its block, because on one machine
+all ranks share the same folder and would overwrite each other's block otherwise.
+
+\section{Implementation}
+\begin{lstlisting}
+comm = MPI.COMM_WORLD
+rank, size = comm.Get_rank(), comm.Get_size()
+
+if rank == 0:
+    data = open(file_path, "rb").read()
+    w = size - 1
+    bs = -(-len(data) // w)                       # ceil(n / w)
+    blocks = [None] + [data[i*bs:(i+1)*bs] for i in range(w)]
+else:
+    blocks = None
+
+block = comm.scatter(blocks, root=0)              # EVERY rank calls it
+if rank != 0:
+    open(f"blocks/block_{rank}_{name}", "wb").write(block)
+
+all_blocks = comm.gather(block, root=0)           # back in rank order
+if rank == 0:
+    rebuilt = b"".join(all_blocks[1:])            # skip rank 0's None
+    open(f"rebuilt/{name}", "wb").write(rebuilt)
+    # compare SHA-256 of the original and of the SAVED rebuilt file
+\end{lstlisting}
+\texttt{scatter} and \texttt{gather} are \textbf{collective operations}, so every rank
+must call them. If one rank skips a call, the others wait for it forever.
+We launch with \texttt{python -m mpi4py}, so that if one rank crashes, all
+processes are stopped.
+
+\paragraph{Limit.} Every byte passes through rank 0 twice, and rank 0 keeps the whole
+file in memory. A very large file can therefore use up rank 0's memory and network link.
+A better design would let the workers read their own part of the file, for example
+with MPI-IO.
+
+\section{Tests}
+\begin{center}
+\begin{tabular}{llll}
+\toprule
+File & Processes & Block sizes (bytes) & Result\\
+\midrule
+\texttt{big.bin} (2\,097\,152 B) & 2 & 2\,097\,152 & OK\\
+\texttt{big.bin} & 3 & 1\,048\,576, 1\,048\,576 & OK\\
+\texttt{big.bin} & 4 & 699\,051, 699\,051, 699\,050 & OK\\
+\texttt{two.bin} (2 B) & 4 & 1, 1, 0 & OK\\
+any & 1 & --- & error message, stop\\
+\bottomrule
+\end{tabular}
+\end{center}
+In every test the block sizes add up to the original size, and the SHA-256 of the
+rebuilt file is the same as the original.
+
+\section{Who does what}
+We are a group of two and worked in parallel, each on our own part,
+then reviewed each other's code.
+
+\begin{center}
+\begin{tabular}{lp{10.5cm}}
+\toprule
+Member & Work\\
+\midrule
+Tạ Minh Thu (2410884) & Split / scatter / gather code, SHA-256 check, \LaTeX{} report\\
+Phan Minh Trang (23BA14290) & MPI installation on both laptops, choice of implementation, tests with 2, 3, 4 processes and figures\\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{document}

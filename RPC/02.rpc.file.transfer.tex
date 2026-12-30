@@ -1,0 +1,154 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T5]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\lstset{language=Python, basicstyle=\ttfamily\small, keywordstyle=\color{blue!70!black}\bfseries,
+  commentstyle=\color{green!45!black}, stringstyle=\color{red!60!black}, frame=single,
+  breaklines=true, columns=fullflexible, showstringspaces=false}
+
+\title{Practical Work 2: RPC File Transfer}
+\author{Tạ Minh Thu (2410884) \and Phan Minh Trang (23BA14290)}
+\date{Distributed Systems --- \today}
+
+\begin{document}
+\maketitle
+
+\section{RPC service design}
+We copied our TCP system into a new directory \texttt{RPC} and replaced the socket
+code with \textbf{XML-RPC} from the Python standard library. The server offers two
+remote functions:
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+Function & Arguments & Returns\\
+\midrule
+\texttt{upload\_file} & \texttt{name: str}, \texttt{text: str} (base64) & \texttt{str}: SHA-256 of the \emph{saved} file\\
+\texttt{download\_file} (extra) & \texttt{name: str} & \texttt{str}: file content in base64\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[font=\small, >={Stealth[length=2mm]}]
+  \node[draw, fill=blue!10, minimum width=3cm] (c) at (0,0) {\textbf{client.py}};
+  \node[draw, fill=gray!15, minimum width=2.6cm] (p) at (4,0) {\textbf{ServerProxy}};
+  \node[draw, fill=orange!15, minimum width=3.4cm] (s) at (9,0) {\textbf{SimpleXMLRPCServer}};
+  \foreach \x in {0,4,9} \draw[thick] (\x,-0.35) -- (\x,-5.2);
+  \draw[->] (0,-0.9) -- node[above, font=\scriptsize]{upload\_file(path, text)} (4,-0.9);
+  \draw[->] (4,-1.6) -- node[above, font=\scriptsize]{HTTP POST: XML \texttt{<methodCall>}} (9,-1.6);
+  \node[right, font=\scriptsize, align=left] at (9.1,-2.4) {decode base64\\save \texttt{received/name}\\SHA-256 of saved file};
+  \draw[->] (9,-3.4) -- node[above, font=\scriptsize]{XML \texttt{<methodResponse>}: hash} (4,-3.4);
+  \draw[->] (4,-4.1) -- node[above, font=\scriptsize]{return hash} (0,-4.1);
+  \draw[thick, red!60!black] (-0.15,-0.9) -- (-0.15,-4.1);
+  \node[left, font=\scriptsize, red!60!black, align=right] at (-0.2,-2.5) {blocked until\\the function\\returns};
+  \node[left, font=\scriptsize, align=right] at (-0.2,-4.7) {compare with\\local SHA-256};
+\end{tikzpicture}
+\caption{A remote call to \texttt{upload\_file}. The proxy and the server library turn the call
+into an HTTP request and turn the answer back into a return value.}
+\end{figure}
+
+\paragraph{Why base64.} XML-RPC puts the arguments inside an XML document, and raw
+bytes are not valid XML text. \texttt{b64encode()} returns \texttt{bytes}, so we call
+\texttt{.decode("ascii")} to get a \texttt{str} before we pass it to the call.
+
+\paragraph{Who handles ``end of data''?} In PW1 we needed \texttt{shutdown()} and a
+receive loop. Here the RPC library does it: HTTP gives the message length in
+\texttt{Content-Length}, and the library reads the whole request for us.
+
+\section{System organization}
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[font=\small, >={Stealth[length=2mm]},
+  m/.style={draw, rounded corners, minimum width=4.6cm, minimum height=2.6cm, fill=gray!8}]
+  \node[m] (a) at (0,0) {};
+  \node[font=\bfseries] at (0,1.0) {Laptop A (client)};
+  \node[draw, fill=blue!10] at (0,0.3) {client.py};
+  \node[font=\scriptsize, align=center] at (0,-0.6) {original file\\\texttt{downloaded/} (extra)};
+  \node[m] (b) at (8,0) {};
+  \node[font=\bfseries] at (8,1.0) {Laptop B (server)};
+  \node[draw, fill=orange!15] at (8,0.3) {server.py};
+  \node[font=\scriptsize, align=center] at (8,-0.6) {\texttt{received/}};
+  \draw[<->, thick] (a) -- node[above]{HTTP + XML, port 8000} (b);
+\end{tikzpicture}
+\caption{Two programs on two machines. The client connects to \texttt{http://<server-ip>:8000/}.}
+\end{figure}
+
+The client sends the full path it was given, for example \texttt{C:/photos/cat.png}.
+The server keeps only the base name \texttt{cat.png}. Another machine's folders mean
+nothing on the server, and a name like \texttt{../../x} must not write outside
+\texttt{received/}. Windows paths with \verb|\| are normalised first.
+
+\section{Implementation}
+\paragraph{Server.} A normal Python function, registered with the RPC server:
+\begin{lstlisting}
+def upload_file(name, text):
+    data = base64.b64decode(text, validate=True)
+    path = os.path.join("received", os.path.basename(name.replace("\\", "/")))
+    with open(path, "wb") as f:
+        f.write(data)
+    return sha256_of_file(path)          # hash what was really saved
+
+server = SimpleXMLRPCServer(("0.0.0.0", 8000), allow_none=True)
+server.register_function(upload_file, "upload_file")
+server.register_function(download_file, "download_file")
+server.serve_forever()
+\end{lstlisting}
+
+\paragraph{Client.} The remote call looks like a local call. There is no
+\texttt{send()}, no \texttt{recv()} and no loop:
+\begin{lstlisting}
+proxy = xmlrpc.client.ServerProxy(f"http://{server_ip}:8000/")
+data = open(file_path, "rb").read()
+text = base64.b64encode(data).decode("ascii")      # bytes -> str
+remote_hash = proxy.upload_file(file_path, text)
+local_hash = hashlib.sha256(data).hexdigest()
+print("OK" if local_hash == remote_hash else "ERROR")
+\end{lstlisting}
+
+\paragraph{Errors.} If \texttt{upload\_file} raises an exception on the server, the
+client receives an \texttt{xmlrpc.client.Fault} that carries the exception's type and message.
+For example, \texttt{download\_file("nothere.txt")} gives
+\texttt{<class 'FileNotFoundError'>:[Errno 2] No such file or directory}. The client
+catches it and prints it.
+
+\section{Tests}
+\begin{center}
+\begin{tabular}{lrl}
+\toprule
+Test & Size (bytes) & Result\\
+\midrule
+upload \texttt{hello.txt} & 26 & OK\\
+upload \texttt{big.bin} (random) & 2\,097\,152 & OK\\
+upload \texttt{empty.txt} & 0 & OK\\
+download \texttt{big.bin} & 2\,097\,152 & identical (\texttt{cmp})\\
+download a missing file & --- & \texttt{Fault} shown to the client\\
+\bottomrule
+\end{tabular}
+\end{center}
+Run: \texttt{python server.py}, then \texttt{python client.py <server-ip> <file>} or
+\texttt{python client.py <server-ip> --download <name>}.
+
+\section{Who does what}
+We are a group of two and worked in parallel, each on our own part,
+then reviewed each other's code.
+
+\begin{center}
+\begin{tabular}{lp{10.5cm}}
+\toprule
+Member & Work\\
+\midrule
+Tạ Minh Thu (2410884) & RPC client, hash comparison, error handling (\texttt{Fault}), tests\\
+Phan Minh Trang (23BA14290) & RPC server, \texttt{upload\_file}, \texttt{download\_file}, \LaTeX{} report and figures\\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{document}

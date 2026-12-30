@@ -1,0 +1,9 @@
+__pycache__/
+received/
+downloaded/
+blocks/
+rebuilt/
+*.aux
+*.log
+*.out
+*.pdf

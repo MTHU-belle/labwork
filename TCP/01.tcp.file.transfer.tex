@@ -1,0 +1,157 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T5]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.multipart}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\lstset{language=Python, basicstyle=\ttfamily\small, keywordstyle=\color{blue!70!black}\bfseries,
+  commentstyle=\color{green!45!black}, stringstyle=\color{red!60!black}, frame=single,
+  breaklines=true, columns=fullflexible, showstringspaces=false}
+
+\title{Practical Work 1: TCP File Transfer}
+\author{Tạ Minh Thu (2410884) \and Phan Minh Trang (23BA14290)}
+\date{Distributed Systems --- \today}
+
+\begin{document}
+\maketitle
+
+\section{Protocol design}
+We start from the turn-based TCP chat of the live coding session. The connection
+code is the same. Each file uses \textbf{one TCP connection}, and three things travel
+in the byte stream from the client to the server, separated by a newline \verb|\n|:
+
+\begin{center}
+\begin{tikzpicture}[font=\small\ttfamily, field/.style={draw, minimum height=0.8cm, align=center}]
+  \node[field, fill=blue!12, minimum width=2.6cm] (n) {file name};
+  \node[field, fill=gray!20, minimum width=0.6cm, right=0pt of n] (s1) {\textbackslash n};
+  \node[field, fill=orange!15, minimum width=3.6cm, right=0pt of s1] (h) {SHA-256 (64 hex)};
+  \node[field, fill=gray!20, minimum width=0.6cm, right=0pt of h] (s2) {\textbackslash n};
+  \node[field, fill=green!12, minimum width=4.6cm, right=0pt of s2] (t) {base64 text \ldots};
+  \node[field, fill=red!15, minimum width=1.6cm, right=0pt of t, font=\small\sffamily] (e) {FIN};
+  \node[below=0.15cm of e, font=\scriptsize\sffamily, align=center] {shutdown\\(SHUT\_WR)};
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}
+  \item \textbf{How each part ends.} Base64 only uses \texttt{A--Z a--z 0--9 + / =},
+        and a hex hash only uses \texttt{0--9 a--f}. Neither ever contains \verb|\n|,
+        and a file name does not either. So the server cuts the stream at the
+        \textbf{first two} \verb|\n|: \verb|buffer.split(b"\n", 2)|.
+  \item \textbf{How the data ends.} The client calls \texttt{shutdown(SHUT\_WR)}.
+        This sends a TCP FIN, and the server's \texttt{recv()} then returns \texttt{b""}.
+        This is the end of the receive loop. The client cannot use \texttt{close()} here,
+        because after \texttt{close()} it could no longer receive the result.
+  \item \textbf{Answer.} The server sends back \texttt{OK} or \texttt{ERROR},
+        then closes the connection.
+\end{itemize}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[font=\small, >={Stealth[length=2mm]}]
+  \node[draw, fill=blue!10, minimum width=3cm] (c) at (0,0) {\textbf{client.py}};
+  \node[draw, fill=orange!15, minimum width=3cm] (s) at (8,0) {\textbf{server.py}};
+  \draw[thick] (c.south) -- ++(0,-6.0);
+  \draw[thick] (s.south) -- ++(0,-6.0);
+  \draw[->] (0,-0.8) -- node[above]{connect (SYN), port 5000} (8,-0.8);
+  \draw[->] (0,-1.6) -- node[above]{name \textbackslash n hash \textbackslash n base64 (many TCP segments)} (8,-1.6);
+  \node[right, font=\scriptsize, align=left] at (8.1,-1.9) {loop: \texttt{recv(4096)}\\append to buffer};
+  \draw[->, red!70!black] (0,-2.8) -- node[above]{shutdown(SHUT\_WR) = FIN} (8,-2.8);
+  \node[right, font=\scriptsize, align=left] at (8.1,-3.2) {\texttt{recv()} $=$ \texttt{b""}: stop\\split, decode, save\\hash the saved file};
+  \draw[->] (8,-4.4) -- node[above]{"OK" / "ERROR"} (0,-4.4);
+  \draw[->] (8,-5.2) -- node[above]{close} (0,-5.2);
+  \node[left, font=\scriptsize, align=right] at (-0.1,-2.2) {read file,\\SHA-256, base64};
+  \node[left, font=\scriptsize] at (-0.1,-4.4) {print result};
+\end{tikzpicture}
+\caption{Our protocol for sending one file.}
+\end{figure}
+
+\section{System organization}
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[font=\small, >={Stealth[length=2mm]},
+  m/.style={draw, rounded corners, minimum width=4.6cm, minimum height=2.6cm, align=center, fill=gray!8}]
+  \node[m] (a) at (0,0) {};
+  \node[font=\bfseries] at (0,1.0) {Laptop A (client)};
+  \node[draw, fill=blue!10] at (0,0.3) {client.py};
+  \node[font=\scriptsize, align=center] at (0,-0.6) {any file, e.g.\\\texttt{C:/photos/cat.png}};
+  \node[m] (b) at (8,0) {};
+  \node[font=\bfseries] at (8,1.0) {Laptop B (server)};
+  \node[draw, fill=orange!15] at (8,0.3) {server.py};
+  \node[font=\scriptsize, align=center] at (8,-0.6) {saves into\\\texttt{./received/cat.png}};
+  \draw[<->, thick] (a) -- node[above]{TCP, port 5000} node[below, font=\scriptsize]{LAN / Wi-Fi} (b);
+\end{tikzpicture}
+\caption{Two programs on two machines. The server listens on \texttt{0.0.0.0:5000}
+and prints its IP address. On one machine we use \texttt{127.0.0.1}.}
+\end{figure}
+
+The server keeps only the base name of the file (\texttt{os.path.basename}),
+so a client cannot write outside \texttt{received/}. It saves into a
+\textbf{separate folder}. Otherwise, when both programs run in the same folder on one
+machine, the server would overwrite the original file and the test would prove nothing.
+
+\section{Implementation}
+\paragraph{Client.} It reads raw bytes, hashes them, encodes them, sends everything,
+and then half-closes the connection:
+\begin{lstlisting}
+data = open(file_path, "rb").read()
+file_hash = hashlib.sha256(data).hexdigest()
+text = base64.b64encode(data)                  # never contains b"\n"
+name = os.path.basename(file_path).encode("utf-8")
+client_socket.sendall(name + b"\n" + file_hash.encode() + b"\n" + text)
+client_socket.shutdown(socket.SHUT_WR)         # "nothing more to send"
+result = client_socket.recv(4096).decode()     # still able to receive
+\end{lstlisting}
+
+\paragraph{Server.} One \texttt{recv(4096)} is not one message. It returns at most
+4096 bytes, so the server loops until it receives an empty piece:
+\begin{lstlisting}
+pieces = []
+while True:
+    piece = conn.recv(4096)
+    if not piece:                  # client called shutdown()
+        break
+    pieces.append(piece)
+name, expected_hash, text = b"".join(pieces).split(b"\n", 2)
+path = os.path.join("received", os.path.basename(name.decode()))
+open(path, "wb").write(base64.b64decode(text))
+actual_hash = sha256_of_file(path)             # hash the SAVED file
+conn.sendall(b"OK" if actual_hash == expected_hash.decode() else b"ERROR")
+\end{lstlisting}
+The server hashes the \textbf{file it saved}, not the text it received. This also
+checks the decoding and the disk write, which is what we really want to know.
+
+\section{Tests}
+\begin{center}
+\begin{tabular}{lrrl}
+\toprule
+File & Size (bytes) & Base64 chars & Result\\
+\midrule
+\texttt{hello.txt} & 26 & 36 & OK\\
+\texttt{big.bin} (random) & 2\,097\,152 & 2\,796\,204 (+33\,\%) & OK, \texttt{cmp} identical\\
+\texttt{empty.txt} & 0 & 0 & OK\\
+\bottomrule
+\end{tabular}
+\end{center}
+Run: \texttt{python server.py} on one machine, then
+\texttt{python client.py <server-ip> <file>} on the other.
+
+\section{Who does what}
+We are a group of two and worked in parallel, each on our own part,
+then reviewed each other's code.
+
+\begin{center}
+\begin{tabular}{lp{10.5cm}}
+\toprule
+Member & Work\\
+\midrule
+Tạ Minh Thu (2410884) & Protocol design (separators, \texttt{shutdown}), client, \LaTeX{} report\\
+Phan Minh Trang (23BA14290) & Server, receive loop, SHA-256 check, tests on two laptops and figures\\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{document}
