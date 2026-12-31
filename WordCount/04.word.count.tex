@@ -1,0 +1,204 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T5]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\lstset{
+  language=C, basicstyle=\ttfamily\small, keywordstyle=\color{blue!70!black}\bfseries,
+  commentstyle=\color{green!45!black}, frame=single, breaklines=true,
+  columns=fullflexible, showstringspaces=false
+}
+
+\title{Practical Work 4: Word Count with MapReduce}
+\author{Tạ Minh Thu (2410884) \and Phan Minh Trang (23BA14290)}
+\date{Distributed Systems --- \today}
+
+\begin{document}
+\maketitle
+
+\section{Why we chose our own MapReduce implementation}
+The lecture prefers C/C++, but there is no widely used MapReduce framework
+for C/C++. Hadoop MapReduce is written in Java and needs a JVM, HDFS and a
+cluster set up just to count words. So we \textbf{wrote our own small
+MapReduce framework in C} (\texttt{mapreduce.c}, about 400 lines). Reasons:
+
+\begin{itemize}
+  \item \textbf{C is preferred} by the assignment, and writing the framework
+        ourselves makes us implement every step of the model (split, map,
+        partition, shuffle \& sort, reduce) instead of hiding them behind an API.
+  \item \textbf{No dependencies}: it only needs a C99 compiler. Worker threads
+        use Win32 \texttt{CreateThread} on Windows and POSIX \texttt{pthread}
+        elsewhere, so it builds the same way on Windows, Linux and macOS.
+  \item \textbf{Same programming model as Hadoop}: the user writes only
+        \texttt{map()} and \texttt{reduce()}; the framework (master) does the rest.
+\end{itemize}
+
+The framework runs on one machine, with one thread for each task. Map and reduce tasks
+only talk to each other through files, as they would on a real cluster.
+
+\section{Architecture of the framework}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  font=\small, >={Stealth[length=2mm]},
+  box/.style={draw, rounded corners, minimum width=1.7cm, minimum height=0.7cm, align=center},
+  split/.style={box, fill=gray!15},
+  map/.style={box, fill=blue!15},
+  file/.style={draw, minimum width=1.0cm, minimum height=0.5cm, fill=yellow!20, font=\scriptsize},
+  red/.style={box, fill=orange!20},
+  out/.style={box, fill=green!15}
+]
+  \foreach \i in {0,1,2,3} {
+    \node[split] (s\i) at (0,-\i*1.2) {split \i};
+    \node[map]   (m\i) at (2.8,-\i*1.2) {Map \i};
+    \node[file]  (f\i0) at (5.3,-\i*1.2+0.27) {part 0};
+    \node[file]  (f\i1) at (5.3,-\i*1.2-0.27) {part 1};
+    \draw[->] (s\i) -- (m\i);
+    \draw[->] (m\i.east) -- (f\i0.west);
+    \draw[->] (m\i.east) -- (f\i1.west);
+  }
+  \node[red] (r0) at (8.6,-0.9) {Reduce 0};
+  \node[red] (r1) at (8.6,-2.7) {Reduce 1};
+  \foreach \i in {0,1,2,3} {
+    \draw[->, blue!60] (f\i0.east) -- (r0.west);
+    \draw[->, red!60]  (f\i1.east) -- (r1.west);
+  }
+  \node[out] (o0) at (11.2,-0.9) {part-0.txt};
+  \node[out] (o1) at (11.2,-2.7) {part-1.txt};
+  \draw[->] (r0) -- (o0);
+  \draw[->] (r1) -- (o1);
+
+  \node[above=0.35cm of s0] {\textbf{Input}};
+  \node[above=0.35cm of m0] {\textbf{Map phase}};
+  \node[above=0.08cm of f00] {\textbf{Intermediate (disk)}};
+  \node[above=0.35cm of r0, yshift=0.55cm] {\textbf{Shuffle \& Sort + Reduce}};
+  \node[above=0.35cm of o0, yshift=0.55cm] {\textbf{Output}};
+\end{tikzpicture}
+\caption{Execution of \texttt{wordcount input.txt 4 2}: $M=4$ map tasks, $R=2$ reduce tasks.
+Pair $\langle k,v\rangle$ goes to partition $\mathrm{hash}(k) \bmod R$.}
+\label{fig:arch}
+\end{figure}
+
+The master (\texttt{mr\_run}) runs the job in these steps (Figure~\ref{fig:arch}):
+\begin{enumerate}
+  \item \textbf{Split}: load the input and cut it into $M$ splits of roughly equal size.
+        Each cut is moved forward to the next \verb|\n|, so no line is split in half.
+  \item \textbf{Map phase}: start $M$ map threads. Map task $i$ calls
+        \texttt{map()} on every line of split $i$. Every emitted pair goes to the
+        list for partition $\mathrm{djb2}(key) \bmod R$. The optional
+        \emph{combiner} then pre-sums each partition locally. Finally the
+        partitions are \textbf{saved to disk} as
+        \texttt{intermediate/map-$i$-part-$j$.txt}. Saving them to disk is what
+        allows fault tolerance.
+  \item \textbf{Barrier}: the master waits (joins) until all map tasks have finished.
+  \item \textbf{Reduce phase}: start $R$ reduce threads. Reduce task $j$
+        \emph{shuffles} (it reads \texttt{map-*-part-$j$.txt} from every mapper),
+        \emph{sorts} the pairs by key (\texttt{qsort}), groups equal keys and
+        calls \texttt{reduce(key, values[], n)} once for each key. It writes
+        the results to \texttt{output/part-$j$.txt}.
+  \item \textbf{Fault tolerance}: if a task fails, the master runs it again
+        (up to 3 attempts). Map tasks have no dependencies. Reduce tasks only
+        depend on intermediate files that are already on disk.
+\end{enumerate}
+
+\section{How our Mapper and Reducer work}
+
+\paragraph{Mapper.} \texttt{map()} receives one line. It cuts the line into words,
+where a word is a run of letters or digits, converts each word to lower case and
+emits $\langle word, 1\rangle$. Punctuation and hyphens separate words, so
+\texttt{witch-bitches,} gives $\langle witch,1\rangle\langle bitches,1\rangle$.
+
+\begin{lstlisting}
+static void wc_map(const char *line, mr_ctx *ctx) {
+    char word[256]; size_t n = 0;
+    for (const char *p = line;; p++) {
+        unsigned char c = *p;
+        if (c && isalnum(c)) { if (n < 255) word[n++] = tolower(c); }
+        else {
+            if (n) { word[n] = '\0'; mr_emit(ctx, word, 1); n = 0; }
+            if (!c) break;
+        }
+    }
+}
+\end{lstlisting}
+
+\paragraph{Reducer.} \texttt{reduce()} receives a word and the list of all
+its counts, and emits their sum. Addition is associative and commutative, so the
+same function is also used as the \textbf{combiner}. The combiner adds up the
+counts inside each mapper first, so less data is written to disk and shuffled.
+
+\begin{lstlisting}
+static void wc_reduce(const char *key, const long *values, size_t n,
+                      mr_ctx *ctx) {
+    long sum = 0;
+    for (size_t i = 0; i < n; i++) sum += values[i];
+    mr_emit(ctx, key, sum);
+}
+\end{lstlisting}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[font=\ttfamily\scriptsize, node distance=0.2cm,
+  b/.style={draw, rounded corners, align=left, inner sep=4pt}]
+  \node[b, fill=gray!15] (in) {three witches watch\\three swatch watches\\[3pt]
+                               which witch watches\\which swatch watch};
+  \node[b, fill=blue!15, right=0.8cm of in] (mp)
+      {<three,1> <witches,1>\\<watch,1> <three,1>\\<swatch,1> <watches,1>\\[3pt]
+       <which,1> <witch,1>\\<watches,1> <which,1>\\<swatch,1> <watch,1>};
+  \node[b, fill=yellow!20, right=0.8cm of mp] (sh)
+      {<swatch,[1,1]>\\<three,[1,1]>\\<watch,[1,1]>\\<watches,[1,1]>\\
+       <which,[1,1]>\\<witch,[1]>\\<witches,[1]>};
+  \node[b, fill=green!15, right=0.8cm of sh] (rd)
+      {<swatch,2>\\<three,2>\\<watch,2>\\<watches,2>\\<which,2>\\<witch,1>\\<witches,1>};
+  \draw[-{Stealth}] (in) -- node[above,font=\sffamily\scriptsize]{map} (mp);
+  \draw[-{Stealth}] (mp) -- node[above,font=\sffamily\scriptsize]{shuffle} (sh);
+  \draw[-{Stealth}] (sh) -- node[above,font=\sffamily\scriptsize]{reduce} (rd);
+\end{tikzpicture}
+\caption{Data flow of Word Count on the example from the lecture.}
+\end{figure}
+
+\section{Build, run and results}
+\begin{lstlisting}[language=bash]
+make                               # or: gcc -O2 -o wordcount wordcount.c mapreduce.c
+./wordcount input.txt 4 2 output   # input  n_map  n_reduce  output_dir
+\end{lstlisting}
+On the ``Word Count Extra'' text from the lecture (\texttt{input.txt}, 8 lines,
+4 mappers, 2 reducers) we get 38 words, 16 of them distinct. The output matches the lecture:
+
+\begin{center}
+\begin{tabular}{lr@{\hspace{1.5cm}}lr@{\hspace{1.5cm}}lr}
+\toprule
+word & count & word & count & word & count\\
+\midrule
+swiss & 5 & bitch & 2 & three & 2\\
+watch & 4 & bitches & 2 & wishes & 2\\
+which & 4 & swatch & 2 & a, switch, & 1\\
+witch & 4 & switched & 2 & switches, wished & 1\\
+to & 3 & be & 2 & & \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Who does what}
+We are a group of two and worked in parallel, each on our own part,
+then reviewed each other's code.
+
+\begin{center}
+\begin{tabular}{lp{10.5cm}}
+\toprule
+Member & Work\\
+\midrule
+Tạ Minh Thu (2410884) & Framework core: splitting, map/reduce tasks, threads, shuffle \& sort (\texttt{mapreduce.c})\\
+Phan Minh Trang (23BA14290) & Word Count mapper/reducer/combiner (\texttt{wordcount.c}), Makefile, tests, \LaTeX{} report and figures\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\end{document}
