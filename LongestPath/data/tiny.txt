@@ -1,0 +1,5 @@
+/
+/home
+/home/alice
+/home/alice/aaaaaaaa
+/home/bob/bbbbbbbbb

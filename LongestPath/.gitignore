@@ -1,0 +1,8 @@
+longestpath
+longestpath.exe
+intermediate/
+output/
+*.aux
+*.log
+*.out
+*.pdf

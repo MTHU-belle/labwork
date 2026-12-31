@@ -1,0 +1,160 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T5]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\lstset{
+  language=C, basicstyle=\ttfamily\small, keywordstyle=\color{blue!70!black}\bfseries,
+  commentstyle=\color{green!45!black}, frame=single, breaklines=true,
+  columns=fullflexible, showstringspaces=false
+}
+
+\title{Practical Work 5: The Longest Path with MapReduce}
+\author{Tạ Minh Thu (2410884) \and Phan Minh Trang (23BA14290)}
+\date{Distributed Systems --- \today}
+
+\begin{document}
+\maketitle
+
+\section{Problem and choice of framework}
+Each laptop runs \texttt{find /}. This gives one file
+per laptop, and each line of the file is the full path of one file or folder. We
+want to find the \textbf{longest path(s)} across all laptops. The length of a path is
+its number of characters (UTF-8 code points). If several paths have the maximum
+length, we output all of them.
+
+We reuse the \textbf{MapReduce framework we wrote in C} for Practical Work 4 and
+extend it in four ways:
+\begin{itemize}
+  \item values are \textbf{strings} instead of integers, because a path is a string;
+  \item the framework takes \textbf{several input files}, one per laptop. Each file is
+        cut into \texttt{-s} splits, so there are $M = \#\text{laptops} \times s$ map tasks;
+  \item \texttt{mr\_input\_name()} gives the mapper the name of the laptop the
+        current line comes from;
+  \item the \textbf{combiner also runs during the map phase}: when a partition
+        buffer reaches 4096 pairs, the framework combines it (like a ``spill'' in
+        Hadoop). So a map task never keeps the whole \texttt{find /} output in
+        memory, even though one laptop can have millions of paths.
+\end{itemize}
+
+\section{How our Mapper and Reducer work}
+
+\paragraph{Mapper.} Each input line is one path. The mapper emits it under one
+constant key, together with the name of its laptop:
+\[ \texttt{map(line)} \;\rightarrow\; \langle \texttt{"longest"},\ \texttt{laptop\textbackslash tpath}\rangle \]
+
+\begin{lstlisting}
+static void lp_map(const char *line, mr_ctx *ctx) {
+    if (!*line) return;                       /* skip empty lines */
+    /* value = "<laptop>\t<path>" */
+    ... build value from mr_input_name(ctx) and line ...
+    mr_emit(ctx, "longest", value);
+}
+\end{lstlisting}
+
+\paragraph{Reducer.} The reducer receives every value of the key
+\texttt{"longest"}. It computes the maximum path length, then emits only the
+values that have this length. It sorts the values first so that duplicates
+can be removed:
+
+\begin{lstlisting}
+static void lp_reduce(const char *key, char **values, size_t n, mr_ctx *ctx) {
+    size_t i, best = 0;
+    for (i = 0; i < n; i++)
+        if (utf8_len(path_of(values[i])) > best) best = utf8_len(path_of(values[i]));
+    qsort(values, n, sizeof *values, str_cmp);
+    for (i = 0; i < n; i++)
+        if (utf8_len(path_of(values[i])) == best &&
+            (i == 0 || strcmp(values[i], values[i-1]) != 0))
+            mr_emit(ctx, key, values[i]);
+}
+\end{lstlisting}
+
+\paragraph{Combiner.} Taking the maximum is associative and commutative:
+$\max(a,b,c,d) = \max(\max(a,b), \max(c,d))$. So we use the reducer
+\textbf{as the combiner too}. Each map task keeps only its local longest path(s).
+In our test, more than 13\,000 lines become \textbf{9 pairs} after the map phase,
+so almost nothing is written to disk or shuffled.
+Because there is only one key, a single reducer does all the reduce work. This is
+fine, since it receives only a few pairs.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[font=\small, >={Stealth[length=2mm]},
+  box/.style={draw, rounded corners, minimum width=2.1cm, minimum height=0.75cm, align=center},
+  in/.style={box, fill=gray!15}, mp/.style={box, fill=blue!15},
+  rd/.style={box, fill=orange!20}, out/.style={box, fill=green!15}]
+  \node[in] (a) at (0, 0.9)  {laptop1.txt\\\scriptsize(\texttt{find /})};
+  \node[in] (b) at (0,-0.9)  {laptop2.txt\\\scriptsize(\texttt{find /})};
+  \node[mp] (m0) at (3.4, 1.35) {Map 0};
+  \node[mp] (m1) at (3.4, 0.45) {Map 1};
+  \node[mp] (m2) at (3.4,-0.45) {Map 2};
+  \node[mp] (m3) at (3.4,-1.35) {Map 3};
+  \draw[->] (a) -- (m0); \draw[->] (a) -- (m1);
+  \draw[->] (b) -- (m2); \draw[->] (b) -- (m3);
+  \node[font=\scriptsize, align=center] at (5.9, 2.1) {combiner:\\local longest};
+  \node[rd] (r) at (8.0,0) {Reduce\\\scriptsize key \texttt{"longest"}};
+  \foreach \m in {m0,m1,m2,m3}
+    \draw[->] (\m.east) -- node[midway, fill=white, inner sep=1pt, font=\scriptsize]{$\le$3} (r.west);
+  \node[out] (o) at (11.4,0) {longest\\path(s)};
+  \draw[->] (r) -- (o);
+  \node[above=0.25cm of a] {\textbf{Input}};
+  \node[above=0.25cm of m0] {\textbf{Map + combine}};
+  \node[above=0.9cm of r] {\textbf{Shuffle, sort, reduce}};
+  \node[above=0.9cm of o] {\textbf{Output}};
+\end{tikzpicture}
+\caption{\texttt{longestpath -s 2 -r 1 data/laptop1.txt data/laptop2.txt}: 2 laptops,
+2 splits per laptop, so 4 map tasks and 1 reducer. Each mapper sends at most a few local longest
+paths to the reducer.}
+\end{figure}
+
+\section{Build, run and results}
+\begin{lstlisting}[language=bash]
+sh gen_input.sh                   # on each laptop: find / > data/<hostname>.txt
+make
+./longestpath -s 2 -r 1 data/*.txt
+python longestpath.py data/*.txt  # same algorithm in Python, for comparison
+\end{lstlisting}
+
+Here the two inputs are sample \texttt{find} outputs (5\,624 and 7\,529 paths), one per
+laptop. With the real \texttt{find /} files of our two laptops, the command is the same:
+\texttt{./longestpath data/*.txt}.
+
+Test run:
+\begin{lstlisting}[language={}]
+== map phase: 4 tasks
+[map 0] laptop1: 2813 lines -> 2 pairs
+[map 1] laptop1: 2811 lines -> 2 pairs
+[map 2] laptop2: 3800 lines -> 2 pairs
+[map 3] laptop2: 3729 lines -> 3 pairs
+== reduce phase: 1 tasks
+[reduce 0] 9 pairs in
+Longest path(s): 127 characters
+  [laptop2] /c/MinGW/lib/gcc/mingw32/6.3.0/include/c++/ext/pb_ds/detail/cc_hash_table_map_/constructor_destructor_no_store_hash_fn_imps.hpp
+  [laptop2] /c/MinGW/lib/gcc/mingw32/6.3.0/include/c++/ext/pb_ds/detail/gp_hash_table_map_/constructor_destructor_no_store_hash_fn_imps.hpp
+\end{lstlisting}
+We checked the result with \texttt{awk} and with the Python version. Both find the
+same two paths of 127 characters, so the tie is handled correctly.
+
+\section{Who does what}
+We are a group of two and worked in parallel, each on our own part,
+then reviewed each other's code.
+
+\begin{center}
+\begin{tabular}{lp{10.5cm}}
+\toprule
+Member & Work\\
+\midrule
+Tạ Minh Thu (2410884) & Framework v2: string values, several input files, spill combiner\\
+Phan Minh Trang (23BA14290) & Mapper/reducer (\texttt{longestpath.c}), \texttt{gen\_input.sh}, Python version, tests, \LaTeX{} report and figures\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\end{document}
