@@ -1,0 +1,8 @@
+wordcount
+wordcount.exe
+intermediate/
+output*/
+*.aux
+*.log
+*.out
+*.pdf
