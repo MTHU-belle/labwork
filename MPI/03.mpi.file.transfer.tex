@@ -5,7 +5,7 @@
 \usepackage{listings}
 \usepackage{xcolor}
 \usepackage{tikz}
-\usetikzlibrary{arrows.meta,positioning}
+\usetikzlibrary{arrows.meta,positioning,decorations.pathreplacing}
 \usepackage{booktabs}
 \usepackage{amsmath}
 \usepackage{hyperref}
@@ -41,23 +41,42 @@ Rank 0 builds a list with exactly \texttt{size} items, and its own item is \text
 
 \begin{figure}[h]
 \centering
-\begin{tikzpicture}[font=\small, >={Stealth[length=2mm]},
-  r/.style={draw, rounded corners, minimum width=2.4cm, minimum height=0.8cm, align=center}]
-  \node[r, fill=orange!15, minimum width=11.5cm] (top) at (4.5,2.2)
-    {rank 0: read file, split into $w$ blocks, list \texttt{[None, B1, B2, B3]}};
-  \node[r, fill=gray!15]  (r0) at (0,0)   {rank 0\\\scriptsize\texttt{None}};
-  \node[r, fill=blue!12]  (r1) at (3,0)   {rank 1\\\scriptsize save \texttt{block\_1}};
-  \node[r, fill=blue!12]  (r2) at (6,0)   {rank 2\\\scriptsize save \texttt{block\_2}};
-  \node[r, fill=blue!12]  (r3) at (9,0)   {rank 3\\\scriptsize save \texttt{block\_3}};
-  \foreach \i in {r0,r1,r2,r3} \draw[->] (top.south -| \i) -- (\i.north);
-  \node[font=\scriptsize\itshape, fill=white] at (10.8,1.2) {scatter};
-  \node[r, fill=green!12, minimum width=11.5cm] (bot) at (4.5,-2.2)
-    {rank 0: \texttt{[None, B1, B2, B3]} $\rightarrow$ skip None, join, save, compare SHA-256};
-  \foreach \i in {r0,r1,r2,r3} \draw[->] (\i.south) -- (bot.north -| \i);
-  \node[font=\scriptsize\itshape, fill=white] at (10.8,-1.2) {gather};
+\begin{tikzpicture}[font=\small, >={Stealth[length=2mm]}, x=0.9cm,
+  rk/.style={draw, rounded corners, minimum width=2.3cm, minimum height=0.9cm, align=center}]
+  % original file as a strip of 10 bytes
+  \node[anchor=south west, font=\scriptsize] at (0,0.75) {\texttt{file.bin} in rank 0's memory ($n=10$ bytes)};
+  \foreach \i in {0,...,9} {
+    \ifnum\i<4 \def\c{blue!20}\else\ifnum\i<8 \def\c{orange!25}\else\def\c{green!20}\fi\fi
+    \draw[fill=\c] (\i,0) rectangle (\i+1,0.7);
+    \node[font=\tiny] at (\i+0.5,0.35) {\i};
+  }
+  \draw[decoration={brace,mirror,amplitude=4pt}, decorate] (0,-0.05) -- node[below=4pt, font=\scriptsize]{\texttt{data[0:4]}} (4,-0.05);
+  \draw[decoration={brace,mirror,amplitude=4pt}, decorate] (4,-0.05) -- node[below=4pt, font=\scriptsize]{\texttt{data[4:8]}} (8,-0.05);
+  \draw[decoration={brace,mirror,amplitude=4pt}, decorate] (8,-0.05) -- node[below=4pt, font=\scriptsize]{\texttt{data[8:12]}} (10,-0.05);
+  % ranks
+  \node[rk, fill=gray!12]   (r0) at (-2.4,-2.4) {rank 0\\\scriptsize item \texttt{None}};
+  \node[rk, fill=blue!12]   (r1) at (2,-2.4)    {rank 1\\\scriptsize 4 B $\rightarrow$ \texttt{block\_1\_file.bin}};
+  \node[rk, fill=orange!15] (r2) at (6,-2.4)    {rank 2\\\scriptsize 4 B $\rightarrow$ \texttt{block\_2\_file.bin}};
+  \node[rk, fill=green!12]  (r3) at (10,-2.4)   {rank 3\\\scriptsize 2 B $\rightarrow$ \texttt{block\_3\_file.bin}};
+  \draw[->, thick, blue!60!black]   (2,-0.65) -- (r1.north);
+  \draw[->, thick, orange!70!black] (6,-0.65) -- (r2.north);
+  \draw[->, thick, green!50!black]  (9,-0.65) -- (r3.north);
+  \node[font=\scriptsize\itshape, align=center] at (-2.4,-0.9) {\texttt{comm.scatter}\\(item $i$ $\rightarrow$ rank $i$)};
+  % rebuilt
+  \foreach \i in {0,...,9} {
+    \ifnum\i<4 \def\c{blue!20}\else\ifnum\i<8 \def\c{orange!25}\else\def\c{green!20}\fi\fi
+    \draw[fill=\c] (\i,-5) rectangle (\i+1,-4.3);
+  }
+  \draw[->, thick, blue!60!black]   (r1.south) -- (2,-4.3);
+  \draw[->, thick, orange!70!black] (r2.south) -- (6,-4.3);
+  \draw[->, thick, green!50!black]  (r3.south) -- (9,-4.3);
+  \node[font=\scriptsize\itshape, align=center] at (-2.4,-3.9) {\texttt{comm.gather}\\(kept in rank order)};
+  \node[anchor=north west, font=\scriptsize] at (0,-5.05)
+    {rank 0: \texttt{b"".join(blocks[1:])} $\rightarrow$ \texttt{rebuilt/file.bin}, compare SHA-256};
 \end{tikzpicture}
-\caption{Who sends what to whom, with 4 processes. Scatter sends item $i$ to rank $i$.
-Gather returns the items in rank order, even if rank 3 finishes first.}
+\caption{How the bytes of a 10-byte file travel with 4 processes ($w=3$ workers, block size
+$\lceil 10/3\rceil=4$). Each colour is one block. Rank 0 only shares out the work and receives
+\texttt{None} itself.}
 \end{figure}
 
 \paragraph{Rounding.} With 10 bytes and 3 workers, $\lceil 10/3\rceil = 4$ gives blocks
