@@ -150,6 +150,24 @@ more than 500 calls of \texttt{recv(4096)}, so this test checks the receive loop
 When I forgot to restart the server, the client printed
 \texttt{[WinError 10061] ... actively refused it} and did not crash.
 
+\section{Go further: raw bytes without base64}
+Without base64, the content is raw bytes, and raw bytes can contain \verb|\n|.
+So \verb|\n| can no longer mark the end of the content. The sender must say
+\textbf{how long the content is} before sending it. The simple example given in the
+course does this. The client first sends one header line \verb+name|size\n+,
+then the raw bytes:
+\begin{lstlisting}
+header = f"{os.path.basename(path)}|{len(data)}\n"
+client_socket.sendall(header.encode())
+client_socket.sendall(data)
+\end{lstlisting}
+The server reads the header up to the first \verb|\n|. The name and size never
+contain \verb|\n|. Then it reads \textbf{exactly} \texttt{size} bytes
+(\verb|stream.read(int(size))|). This avoids the +33\,\% size of base64: my
+1.6~MB image would be sent as 1\,602\,752 bytes instead of 2\,137\,004 characters.
+I kept base64 in my program because the guide asks for it, and I did not
+implement this version.
+
 \section{Who does what, and use of AI}
 I did this practical work alone: protocol, client, server, tests and report.
 
