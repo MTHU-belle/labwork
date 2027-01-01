@@ -21,8 +21,9 @@
 \maketitle
 
 \section{RPC service design}
-We copied our TCP system into a new directory \texttt{RPC} and replaced the socket
-code with \textbf{XML-RPC} from the Python standard library. The server offers two
+The RPC version keeps the ideas of the TCP version (the file travels as base64
+text, and a SHA-256 proves that the copy is identical), but the socket code is
+replaced by \textbf{XML-RPC} from the Python standard library. The server offers two
 remote functions:
 
 \begin{center}
@@ -73,11 +74,11 @@ receive loop. Here the RPC library does it: HTTP gives the message length in
   \node[font=\bfseries] at (0,1.0) {Laptop A (client)};
   \node[draw, fill=blue!10] at (0,0.3) {client.py};
   \node[font=\scriptsize, align=center] at (0,-0.6) {original file\\\texttt{downloaded/} (extra)};
-  \node[m] (b) at (8,0) {};
-  \node[font=\bfseries] at (8,1.0) {Laptop B (server)};
-  \node[draw, fill=orange!15] at (8,0.3) {server.py};
-  \node[font=\scriptsize, align=center] at (8,-0.6) {\texttt{received/}};
-  \draw[<->, thick] (a) -- node[above]{HTTP + XML, port 8000} (b);
+  \node[m] (b) at (9,0) {};
+  \node[font=\bfseries] at (9,1.0) {Laptop B (server)};
+  \node[draw, fill=orange!15] at (9,0.3) {server.py};
+  \node[font=\scriptsize, align=center] at (9,-0.6) {\texttt{received/}};
+  \draw[<->, thick] (a) -- node[above, font=\scriptsize]{HTTP + XML, port 8000} (b);
 \end{tikzpicture}
 \caption{Two programs on two machines. The client connects to \texttt{http://<server-ip>:8000/}.}
 \end{figure}
@@ -136,7 +137,7 @@ download a missing file & --- & \texttt{Fault} shown to the client\\
 \end{tabular}
 \end{center}
 Run: \texttt{python server.py}, then \texttt{python client.py <server-ip> <file>} or
-\texttt{python client.py <server-ip> --download <name>}.
+\texttt{python client.py <server-ip> -{}-download <name>}.
 
 As the guide asks, I first ran the adding example: the server log showed one
 \texttt{POST / HTTP/1.1} request with status 200, which shows that XML-RPC travels

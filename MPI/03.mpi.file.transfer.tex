@@ -72,7 +72,7 @@ Rank 0 builds a list with exactly \texttt{size} items, and its own item is \text
   \draw[->, thick, green!50!black]  (r3.south) -- (9,-4.3);
   \node[font=\scriptsize\itshape, align=center] at (-2.4,-3.9) {\texttt{comm.gather}\\(kept in rank order)};
   \node[anchor=north west, font=\scriptsize] at (0,-5.05)
-    {rank 0: \texttt{b"".join(blocks[1:])} $\rightarrow$ \texttt{rebuilt/file.bin}, compare SHA-256};
+    {rank 0: {\ttfamily b\char34\char34.join(blocks[1:])} $\rightarrow$ \texttt{rebuilt/file.bin}, compare SHA-256};
 \end{tikzpicture}
 \caption{How the bytes of a 10-byte file travel with 4 processes ($w=3$ workers, block size
 $\lceil 10/3\rceil=4$). Each colour is one block. Rank 0 only shares out the work and receives
@@ -94,12 +94,12 @@ the last ranks receive an \textbf{empty} block. For example, 2 bytes with 3 work
   \node[font=\bfseries] at (0,0.85) {Laptop A};
   \node[draw, fill=orange!15, font=\scriptsize] at (0,0.25) {rank 0, 1};
   \node[font=\scriptsize, align=center] at (0,-0.55) {original file\\\texttt{rebuilt/}, \texttt{blocks/}};
-  \node[m] (b) at (5,0) {};
-  \node[font=\bfseries] at (5,0.85) {Laptop B};
-  \node[draw, fill=blue!12, font=\scriptsize] at (5,0.25) {rank 2, 3};
-  \node[font=\scriptsize] at (5,-0.55) {\texttt{blocks/}};
+  \node[m] (b) at (6,0) {};
+  \node[font=\bfseries] at (6,0.85) {Laptop B};
+  \node[draw, fill=blue!12, font=\scriptsize] at (6,0.25) {rank 2, 3};
+  \node[font=\scriptsize] at (6,-0.55) {\texttt{blocks/}};
   \draw[<->, thick] (a) -- node[above, font=\scriptsize]{MPI messages} (b);
-  \node[draw, dashed, align=left, font=\scriptsize] at (10.3,0)
+  \node[draw, dashed, align=left, font=\scriptsize] at (10.6,0)
     {\texttt{mpiexec -n 4 -hosts A,B}\\\texttt{\ \ python -m mpi4py}\\\texttt{\ \ mpi\_transfer.py file}};
 \end{tikzpicture}
 \caption{One program, \texttt{mpi\_transfer.py}, started 4 times by \texttt{mpiexec}. For tests we run
