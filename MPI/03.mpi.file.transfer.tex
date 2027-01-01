@@ -15,7 +15,7 @@
   breaklines=true, columns=fullflexible, showstringspaces=false}
 
 \title{Practical Work 3: MPI File Transfer}
-\author{Tạ Minh Thu (2410884) \and Phan Minh Trang (23BA14290)}
+\author{Tạ Minh Thu (2410884)}
 \date{Distributed Systems --- \today}
 
 \begin{document}
@@ -149,29 +149,29 @@ with MPI-IO.
 \toprule
 File & Processes & Block sizes (bytes) & Result\\
 \midrule
-\texttt{big.bin} (2\,097\,152 B) & 2 & 2\,097\,152 & OK\\
-\texttt{big.bin} & 3 & 1\,048\,576, 1\,048\,576 & OK\\
-\texttt{big.bin} & 4 & 699\,051, 699\,051, 699\,050 & OK\\
-\texttt{two.bin} (2 B) & 4 & 1, 1, 0 & OK\\
+\texttt{anh.jpg} (1\,602\,752 B) & 2 & 1\,602\,752 & OK\\
+\texttt{anh.jpg} & 3 & 801\,376, 801\,376 & OK\\
+\texttt{anh.jpg} & 4 & 534\,251, 534\,251, 534\,250 & OK\\
+\texttt{hai.bin} (2 B) & 4 & 1, 1, 0 & OK\\
 any & 1 & --- & error message, stop\\
 \bottomrule
 \end{tabular}
 \end{center}
 In every test the block sizes add up to the original size, and the SHA-256 of the
-rebuilt file is the same as the original.
+rebuilt file is the same as the original (\texttt{a37491a5\ldots} for the image,
+also checked with \texttt{Get-FileHash}). With 4 processes, $\lceil 1\,602\,752/3\rceil
+= 534\,251$, so the last block gets the remaining 534\,250 bytes. With the 2-byte file,
+rank 3 receives an empty block. The ranks print in any order (rank 3 often prints
+before rank 1), but \texttt{gather} keeps the rank order, so the rebuilt file is
+still correct. All processes ran on my laptop with Intel MPI
+(\texttt{mpiexec -np N python -m mpi4py mpi\_transfer.py <file>}).
 
-\section{Who does what}
-We are a group of two and worked in parallel, each on our own part,
-then reviewed each other's code.
+\section{Who does what, and use of AI}
+I did this practical work alone: choice of MPI implementation and installation, split / scatter / gather code, tests and report.
 
-\begin{center}
-\begin{tabular}{lp{10.5cm}}
-\toprule
-Member & Work\\
-\midrule
-Tạ Minh Thu (2410884) & Split / scatter / gather code, SHA-256 check, \LaTeX{} report\\
-Phan Minh Trang (23BA14290) & MPI installation on both laptops, choice of implementation, tests with 2, 3, 4 processes and figures\\
-\bottomrule
-\end{tabular}
-\end{center}
+I used an AI assistant (Claude) as help during this work: to explain the
+library functions, to help write and review the code, and to help draft and
+format this report and its figures. I ran every test myself on my own laptop,
+all numbers in the Tests section come from these runs, and I checked that I
+understand and can explain each part of the code.
 \end{document}

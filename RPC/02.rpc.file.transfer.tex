@@ -14,7 +14,7 @@
   breaklines=true, columns=fullflexible, showstringspaces=false}
 
 \title{Practical Work 2: RPC File Transfer}
-\author{Tạ Minh Thu (2410884) \and Phan Minh Trang (23BA14290)}
+\author{Tạ Minh Thu (2410884)}
 \date{Distributed Systems --- \today}
 
 \begin{document}
@@ -116,7 +116,7 @@ print("OK" if local_hash == remote_hash else "ERROR")
 
 \paragraph{Errors.} If \texttt{upload\_file} raises an exception on the server, the
 client receives an \texttt{xmlrpc.client.Fault} that carries the exception's type and message.
-For example, \texttt{download\_file("nothere.txt")} gives
+For example, \texttt{download\_file("khongco.txt")} gives
 \texttt{<class 'FileNotFoundError'>:[Errno 2] No such file or directory}. The client
 catches it and prints it.
 
@@ -126,10 +126,11 @@ catches it and prints it.
 \toprule
 Test & Size (bytes) & Result\\
 \midrule
-upload \texttt{hello.txt} & 26 & OK\\
-upload \texttt{big.bin} (random) & 2\,097\,152 & OK\\
-upload \texttt{empty.txt} & 0 & OK\\
-download \texttt{big.bin} & 2\,097\,152 & identical (\texttt{cmp})\\
+adding example \texttt{add(5, 3)} & --- & returns 8\\
+upload \texttt{hello.txt} (text) & 43 & OK\\
+upload \texttt{anh.jpg} (JPEG image) & 1\,602\,752 & OK, image opens, same hash\\
+upload \texttt{rong.txt} (empty) & 0 & OK\\
+download \texttt{anh.jpg} (go further) & 1\,602\,752 & same SHA-256 as the original\\
 download a missing file & --- & \texttt{Fault} shown to the client\\
 \bottomrule
 \end{tabular}
@@ -137,18 +138,20 @@ download a missing file & --- & \texttt{Fault} shown to the client\\
 Run: \texttt{python server.py}, then \texttt{python client.py <server-ip> <file>} or
 \texttt{python client.py <server-ip> --download <name>}.
 
-\section{Who does what}
-We are a group of two and worked in parallel, each on our own part,
-then reviewed each other's code.
+As the guide asks, I first ran the adding example: the server log showed one
+\texttt{POST / HTTP/1.1} request with status 200, which shows that XML-RPC travels
+over HTTP. I then tested on my own laptop (I worked alone), with the client
+calling the server at the Wi-Fi address \texttt{192.168.1.60}. For each upload the
+client printed the same local and remote SHA-256, then \texttt{OK}. I opened the
+received image, and \texttt{Get-FileHash} gives the same hash for the original and
+the copy.
 
-\begin{center}
-\begin{tabular}{lp{10.5cm}}
-\toprule
-Member & Work\\
-\midrule
-Tạ Minh Thu (2410884) & RPC client, hash comparison, error handling (\texttt{Fault}), tests\\
-Phan Minh Trang (23BA14290) & RPC server, \texttt{upload\_file}, \texttt{download\_file}, \LaTeX{} report and figures\\
-\bottomrule
-\end{tabular}
-\end{center}
+\section{Who does what, and use of AI}
+I did this practical work alone: RPC service, server, client, tests and report.
+
+I used an AI assistant (Claude) as help during this work: to explain the
+library functions, to help write and review the code, and to help draft and
+format this report and its figures. I ran every test myself on my own laptop,
+all numbers in the Tests section come from these runs, and I checked that I
+understand and can explain each part of the code.
 \end{document}

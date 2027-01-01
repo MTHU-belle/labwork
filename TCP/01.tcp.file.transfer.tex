@@ -14,7 +14,7 @@
   breaklines=true, columns=fullflexible, showstringspaces=false}
 
 \title{Practical Work 1: TCP File Transfer}
-\author{Tạ Minh Thu (2410884) \and Phan Minh Trang (23BA14290)}
+\author{Tạ Minh Thu (2410884)}
 \date{Distributed Systems --- \today}
 
 \begin{document}
@@ -131,27 +131,31 @@ checks the decoding and the disk write, which is what we really want to know.
 \toprule
 File & Size (bytes) & Base64 chars & Result\\
 \midrule
-\texttt{hello.txt} & 26 & 36 & OK\\
-\texttt{big.bin} (random) & 2\,097\,152 & 2\,796\,204 (+33\,\%) & OK, \texttt{cmp} identical\\
-\texttt{empty.txt} & 0 & 0 & OK\\
+\texttt{hello.txt} (text) & 39 & 52 & OK\\
+\texttt{anh.jpg} (JPEG image) & 1\,602\,752 & 2\,137\,004 (+33\,\%) & OK, same \texttt{Get-FileHash}\\
+\texttt{rong.txt} (empty) & 0 & 0 & OK\\
 \bottomrule
 \end{tabular}
 \end{center}
-Run: \texttt{python server.py} on one machine, then
-\texttt{python client.py <server-ip> <file>} on the other.
+Run: \texttt{python server.py}, then \texttt{python client.py <server-ip> <file>}.
 
-\section{Who does what}
-We are a group of two and worked in parallel, each on our own part,
-then reviewed each other's code.
+I worked alone, so I had no partner machine: I ran both programs on my laptop,
+in two terminals. The text file went to \texttt{127.0.0.1}. The image and the
+empty file went to the laptop's Wi-Fi address \texttt{192.168.1.60}, so the data
+went through the real network interface (the server printed
+\texttt{Connected by ('192.168.1.60', ...)}). The image arrived with the same
+SHA-256 (\texttt{a37491a5\ldots}), and it opens normally. The empty file gives the
+well-known SHA-256 of empty data (\texttt{e3b0c442\ldots}). The image needs
+more than 500 calls of \texttt{recv(4096)}, so this test checks the receive loop.
+When I forgot to restart the server, the client printed
+\texttt{[WinError 10061] ... actively refused it} and did not crash.
 
-\begin{center}
-\begin{tabular}{lp{10.5cm}}
-\toprule
-Member & Work\\
-\midrule
-Tạ Minh Thu (2410884) & Protocol design (separators, \texttt{shutdown}), client, \LaTeX{} report\\
-Phan Minh Trang (23BA14290) & Server, receive loop, SHA-256 check, tests on two laptops and figures\\
-\bottomrule
-\end{tabular}
-\end{center}
+\section{Who does what, and use of AI}
+I did this practical work alone: protocol, client, server, tests and report.
+
+I used an AI assistant (Claude) as help during this work: to explain the
+library functions, to help write and review the code, and to help draft and
+format this report and its figures. I ran every test myself on my own laptop,
+all numbers in the Tests section come from these runs, and I checked that I
+understand and can explain each part of the code.
 \end{document}
